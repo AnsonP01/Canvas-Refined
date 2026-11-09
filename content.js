@@ -13,6 +13,18 @@
 
   const root = document.documentElement;
 
+  /* Frames. The script is injected into every instructure.com frame so that Canvas pages shown
+   * inside Canvas (e.g. the "This tool needs to be loaded in a new browser window" page of an
+   * external-tool assignment) get the same theme. Frames from another origin (New Quizzes,
+   * DocViewer and other instructure.com tools) are left alone, and inside a frame only the
+   * style layer runs: no dashboard panel or data requests. */
+  const IN_FRAME = window !== window.top;
+  if (IN_FRAME) {
+    let sameOrigin = false;
+    try { sameOrigin = window.top.location.origin === location.origin; } catch (_) { /* cross-origin */ }
+    if (!sameOrigin) return;
+  }
+
   /** False once the extension has been reloaded, updated or removed while this tab stayed open.
    *  This old copy of the script keeps running, and any chrome.* call from it throws
    *  "Extension context invalidated". Check this first and quietly do nothing instead. */
@@ -46,7 +58,8 @@
     const { dark, dashboard: d } = settings;
     const isDark = MC.isDarkNow(settings, mq.matches);
     flag('data-mc-dark', isDark);
-    applyWarmTint(dark.warm && (!dark.enabled || isDark));
+    // The top page's tint already covers its frames; tinting a frame too would double it.
+    applyWarmTint(!IN_FRAME && dark.warm && (!dark.enabled || isDark));
     root.setAttribute('data-mc-theme', dark.theme);
     flag('data-mc-gradient', d.gradient);
     flag('data-mc-theme-cards', d.themeCards);
@@ -1607,7 +1620,7 @@
   /** (Re)build the panel as soon as the page's HTML is ready. Building it is cheap; the
    *  data comes from the cache or from requests already started at load. */
   function mountWidget() {
-    if (!extAlive()) return;
+    if (!extAlive() || IN_FRAME) return;
     // Never synchronously: this can be called during startup, before the rest of this
     // script (state it uses further down) has run.
     if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', renderWidget, { once: true });
