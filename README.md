@@ -102,7 +102,7 @@ tools/build.py     Builds dist/chromium, dist/firefox and their zips (build-fire
 
 - Almost all visuals are static CSS toggled by attributes on `<html>`, so enabling a feature costs nothing at runtime.
 - Dark mode is cached in `localStorage` for a flash-free first paint.
-- The dashboard widgets start when the browser is idle, make two API calls, and cache the result for 60 seconds. There is no polling.
+- The dashboard widgets start when the browser is idle, make two API calls, and cache the result for 10 seconds. There is no polling.
 - The only observer watches the dashboard for class cards (debounced to once per frame) and exists only while grade badges are enabled.
 - The service worker sleeps except at dark-mode schedule boundaries.
 

@@ -664,7 +664,7 @@
     if (document.hidden || !extAlive()) return;
     if (settings.dark.mode === 'schedule') applyStyles();
     // Coming back to the tab (e.g. after submitting an assignment elsewhere): if the data
-    // is over a minute old, refresh it in the background. The panel stays as it is and is
+    // is over 10 seconds old, refresh it in the background. The panel stays as it is and is
     // only redrawn if something actually changed.
     if (host && quietRefresh && !dataFresh()) quietRefresh();
     // Catch up on theme fixes skipped while the tab was hidden.
@@ -721,10 +721,11 @@
   /* ------------------------------------------------------------------ */
 
   // The panel's data is cached in localStorage, so every Canvas tab (and the next visit)
-  // draws it instantly. Once it's over a minute old it is still shown, then refreshed
+  // draws it instantly. Once it's over 10 seconds old it is still shown, then refreshed
   // quietly in the background and redrawn only if something changed.
   const CACHE_KEY = 'mc-data-v4';
-  const CACHE_MS = 60 * 1000;                // older than this: show, then refresh quietly
+  // Short, so an assignment submitted right after opening the dashboard drops off on return.
+  const CACHE_MS = 10 * 1000;                // older than this: show, then refresh quietly
   const CACHE_MAX_MS = 12 * 60 * 60 * 1000;  // never show data older than this
   const DAY = 864e5;
   let host = null;
