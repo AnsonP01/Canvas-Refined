@@ -52,6 +52,11 @@ def firefox_manifest(man):
     # Chrome's worker loads shared.js with importScripts(); Firefox's event page gets it here.
     man['background'] = {'scripts': ['shared.js', 'background.js']}
     man['browser_specific_settings'] = {'gecko': GECKO}
+    # Chrome loads the base dark sheets only in dark mode, holding first paint with
+    # blocking="render". Firefox lacks that (white flash), so it injects them on every page.
+    cs = dict(man['content_scripts'][0])
+    cs['css'] = cs['css'][:1] + ['styles/canvas/common.css', 'styles/dark.css'] + cs['css'][1:]
+    man['content_scripts'] = [cs] + man['content_scripts'][1:]
     return man
 
 

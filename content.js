@@ -90,27 +90,38 @@
    * cascade order matches Canvas's. Bundles the page doesn't load are never loaded. */
   const BUNDLE_RE = /\/bundles\/([\w-]+?)-[0-9a-f]{10}\.css(?:$|[?#])/;
   const seenBundles = new Map(); // bundle name -> Canvas's <link>
+  // Firefox's build injects the base dark sheets from its manifest (see tools/build.py).
+  const IN_MANIFEST = chrome.runtime.getManifest().content_scripts[0].css.includes('styles/dark.css');
   let bundleObs = null;
   function noteBundleLink(el) {
     if (el.nodeName !== 'LINK' || el.hasAttribute('data-mc-dark-for')) return;
     const m = BUNDLE_RE.exec(el.getAttribute('href') || '');
     const name = m && m[1];
-    if (!name || name === 'common' || seenBundles.has(name)) return; // common is in the manifest
+    if (!name || name === 'common' || seenBundles.has(name)) return; // common is always loaded (below)
     if (!self.MC_CANVAS_BUNDLES || !self.MC_CANVAS_BUNDLES.has(name)) return;
     seenBundles.set(name, el);
     loadBundleCss();
   }
   function loadBundleCss() {
     if (!root.hasAttribute('data-mc-dark') || !extAlive()) return;
-    for (const [name, canvasLink] of seenBundles) {
-      if (document.querySelector(`link[data-mc-dark-for="${name}"]`)) continue;
-      const l = document.createElement('link');
-      l.rel = 'stylesheet';
-      l.setAttribute('blocking', 'render'); // hold first paint for it, like Canvas's own CSS
-      l.setAttribute('data-mc-dark-for', name);
-      l.href = chrome.runtime.getURL(`styles/canvas/${name}.css`);
-      if (canvasLink.isConnected) canvasLink.after(l);
-      else (document.head || root).append(l);
+    // The base dark sheets (~220 KB) are fetched only once dark mode is on, instead of being
+    // parsed into every page. They go first in <head>, common then dark (dark.css overrides it),
+    // as the manifest used to load them; each page bundle's goes right after Canvas's own file.
+    const base = IN_MANIFEST ? [] : [['common', 'canvas/common', null], ['dark', 'dark', null]];
+    let prev = null;
+    for (const [name, file, canvasLink] of [...base, ...[...seenBundles].map(([n, c]) => [n, `canvas/${n}`, c])]) {
+      let l = document.querySelector(`link[data-mc-dark-for="${name}"]`);
+      if (!l) {
+        l = document.createElement('link');
+        l.rel = 'stylesheet';
+        l.setAttribute('blocking', 'render'); // hold first paint for it, like Canvas's own CSS
+        l.setAttribute('data-mc-dark-for', name);
+        l.href = chrome.runtime.getURL(`styles/${file}.css`);
+        if (canvasLink) canvasLink.isConnected ? canvasLink.after(l) : (document.head || root).append(l);
+        else if (prev) prev.after(l);
+        else (document.head || root).prepend(l);
+      }
+      if (!canvasLink) prev = l;
     }
   }
   function watchBundles() {
@@ -664,7 +675,7 @@
     if (document.hidden || !extAlive()) return;
     if (settings.dark.mode === 'schedule') applyStyles();
     // Coming back to the tab (e.g. after submitting an assignment elsewhere): if the data
-    // is over 10 seconds old, refresh it in the background. The panel stays as it is and is
+    // is over a minute old or marked stale, refresh it in the background. The panel stays as it is and is
     // only redrawn if something actually changed.
     if (host && quietRefresh && !dataFresh()) quietRefresh();
     // Catch up on theme fixes skipped while the tab was hidden.
@@ -721,11 +732,10 @@
   /* ------------------------------------------------------------------ */
 
   // The panel's data is cached in localStorage, so every Canvas tab (and the next visit)
-  // draws it instantly. Once it's over 10 seconds old it is still shown, then refreshed
-  // quietly in the background and redrawn only if something changed.
+  // draws it instantly. Once it's over a minute old (or marked stale, below) it is still shown,
+  // then refreshed quietly in the background and redrawn only if something changed.
   const CACHE_KEY = 'mc-data-v4';
-  // Short, so an assignment submitted right after opening the dashboard drops off on return.
-  const CACHE_MS = 10 * 1000;                // older than this: show, then refresh quietly
+  const CACHE_MS = 60 * 1000;                // older than this: show, then refresh quietly
   const CACHE_MAX_MS = 12 * 60 * 60 * 1000;  // never show data older than this
   const DAY = 864e5;
   let host = null;
@@ -792,6 +802,14 @@
     try { localStorage.setItem(SHAPE_KEY, JSON.stringify({ ...(readShape() || {}), ...patch })); } catch (_) {}
   }
   const dataFresh = () => { const c = readCache(); return !!c && Date.now() - c.t < CACHE_MS; };
+
+  // Pages where you submit work mark the data stale (on load, and when you leave the tab), so
+  // the dashboard refreshes when you return, without refetching after every other page.
+  if (/^\/courses\/\d+\/(assignments|quizzes|discussion_topics)\//.test(location.pathname)) {
+    const markStale = () => { const c = readCache(); if (c && dataFresh()) writeCache(Date.now() - CACHE_MS, c.d); };
+    markStale();
+    document.addEventListener('visibilitychange', () => document.hidden && markStale());
+  }
 
   // Signing out (or reaching a login page) drops the cache, so whoever signs in next on
   // this browser never sees the previous person's classes.
@@ -1215,7 +1233,10 @@
     return out;
   }
 
-  function buildTodo(items, gpa, colorOf, onCollapse) {
+  const itemKey = (i) => `${i.type}:${i.pid}:${i.url}`;
+  /** `justDone`: keys of items submitted since the last draw. They show once with a check
+   *  mark, then slide out. */
+  function buildTodo(items, gpa, colorOf, onCollapse, justDone = new Set()) {
     const LIMIT = 6;
     let expanded = false;
     const card = h('section', { class: 'card' });
@@ -1278,22 +1299,31 @@
       const pct = view.length ? (done / view.length) * 100 : 0;
       const open = view.filter((i) => !i.done && matches(i)).sort((a, b) => new Date(a.date) - new Date(b.date));
       const overdueCount = open.filter((i) => new Date(i.date) < now).length;
+      // Rows to draw: open items plus the just-submitted ones, until their exit animation ends.
+      const rows = justDone.size
+        ? [...open, ...items.filter((i) => justDone.has(itemKey(i)) && matches(i))].sort((a, b) => new Date(a.date) - new Date(b.date))
+        : open;
 
       const isToday = (i) => new Date(i.date).toDateString() === new Date(now).toDateString();
       const row = (i) => {
         const overdue = new Date(i.date) < now;
+        const gone = justDone.has(itemKey(i));
         const li = h('li', {
-          class: overdue ? 'overdue' : '',
+          class: gone ? 'just-done' : overdue ? 'overdue' : '',
           style: `--course: ${colorOf.get(courseKey(i))}`,
           onmouseenter: () => showTip(i, li),
-          onmouseleave: hideTip
+          onmouseleave: hideTip,
+          // One repaint drops them all, so the others' animations don't restart.
+          onanimationend: gone ? () => { if (justDone.size) { justDone.clear(); paint(); } } : null
         });
         li.append(
-          h('button', {
-            class: 'check', type: 'button', title: 'Mark as done',
-            'aria-label': `Mark "${i.title}" as done`,
-            onclick: () => complete(i, li)
-          }),
+          gone
+            ? h('button', { class: 'check checked', type: 'button', disabled: true, 'aria-label': `"${i.title}" submitted` }, '✓')
+            : h('button', {
+                class: 'check', type: 'button', title: 'Mark as done',
+                'aria-label': `Mark "${i.title}" as done`,
+                onclick: () => complete(i, li)
+              }),
           h('div', { class: 'body' },
             h('a', { href: safeHref(i.url) }, i.title),
             h('div', { class: 'meta' }, h('span', { class: 'course' }, h('i', { class: 'dot', 'aria-hidden': 'true' }), shortCourse(i.course))),
@@ -1302,8 +1332,8 @@
       };
 
       // Items due today get their own section; everything else stays in the main list.
-      const todayItems = open.filter(isToday);
-      const rest = open.filter((i) => !isToday(i));
+      const todayItems = rows.filter(isToday);
+      const rest = rows.filter((i) => !isToday(i));
       // Everything else is grouped by the day it's due (items are already in date order).
       // Each day's count covers the whole day, even if "Show more" hides some of its items.
       const dayKey = (i) => new Date(i.date).toDateString();
@@ -1684,6 +1714,7 @@
 
     // JSON of what each part currently shows, so unchanged refreshes do nothing.
     let todoSig = '', gradSig = '', badgeSig = '', colorOf = new Map(), lastGrading = null, failed = false;
+    let lastItems = null; // items as last drawn, to spot ones submitted since (they animate out)
     const draw = (data) => {
       const staff = data.staff || [];
       // Early (to-do only) data while grading lists already show: keep those until fresh ones come.
@@ -1700,7 +1731,10 @@
           // own choice where it differs.
           saveCourseColors(new Map([...Object.entries(data.colors || {}), ...colorOf].map(([id, c]) => [String(id), c])));
           const gpa = settings.gpa.showGpa ? computeGpa(data.courses, settings.gpa.scale) : null;
-          todoSlot.replaceChildren(buildTodo(data.items, gpa, colorOf, setCollapsedUi));
+          const wasOpen = new Set((lastItems || []).filter((i) => !i.done).map(itemKey));
+          const justDone = new Set(data.items.filter((i) => i.done && wasOpen.has(itemKey(i))).map(itemKey));
+          lastItems = data.items;
+          todoSlot.replaceChildren(buildTodo(data.items, gpa, colorOf, setCollapsedUi, justDone));
         }
         if (todoChanged || gSig !== gradSig) { // new colours also mean redrawing the grading card
           const card = buildGrading(pending ? null : data.grading, staff, colorOf);

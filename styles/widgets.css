@@ -45,6 +45,15 @@ ul.todo li {
 }
 ul.todo li:hover { border-color: color-mix(in srgb, var(--course, var(--accent)) 60%, var(--border)); border-left-color: var(--course, var(--accent)); }
 ul.todo li.leaving { opacity: 0; transform: translateX(12px); }
+/* Submitted since the last visit: show the check for a moment, then slide right and fade. */
+ul.todo li.just-done { animation: mc-done .5s ease-in 1.2s forwards; }
+@keyframes mc-done { to { opacity: 0; transform: translateX(60px); } }
+@keyframes mc-fade { to { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { ul.todo li.just-done { animation-name: mc-fade; } }
+.check.checked, .check.checked:hover {
+  border-color: var(--accent); background: var(--accent); color: #fff; cursor: default;
+  font-size: 12px; font-weight: 700; line-height: 16px; text-align: center;
+}
 .check {
   flex: none; width: 20px; height: 20px; margin-top: 2px; border-radius: 50%;
   border: 2px solid var(--muted); background: transparent; cursor: pointer; padding: 0;

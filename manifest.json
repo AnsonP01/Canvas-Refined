@@ -19,8 +19,6 @@
       "js": ["shared.js", "styles/canvas/bundles.js", "content.js"],
       "css": [
         "styles/fonts.css",
-        "styles/canvas/common.css",
-        "styles/dark.css",
         "styles/themes/graphite.css",
         "styles/themes/obsidian.css",
         "styles/themes/sunset-rose.css",
@@ -33,7 +31,7 @@
   ],
   "web_accessible_resources": [
     {
-      "resources": ["styles/widgets.css", "styles/canvas/*.css", "fonts/*"],
+      "resources": ["styles/widgets.css", "styles/dark.css", "styles/canvas/*.css", "fonts/*"],
       "matches": ["*://*.instructure.com/*"]
     }
   ]
